@@ -108,6 +108,11 @@ select.pick{color:var(--tint);text-align:right;direction:rtl;padding-right:2px;m
 .sp .cum{text-align:right;color:var(--label2);font-size:15px}
 .lock{width:32px;height:32px;border:0;border-radius:8px;background:var(--fill);color:var(--label3);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
 .lock.on{background:var(--tint);color:#fff}
+.sp .km small{display:block;font-size:11px;font-weight:500;color:var(--label2);white-space:nowrap}
+.hl{display:grid;grid-template-columns:repeat(3,1fr) 44px;gap:8px;align-items:end;width:100%}
+.hl label{font-size:13px;color:var(--label2)}
+.hl .linkbtn{color:var(--red);padding:8px 0}
+.hn{font-size:13px;color:var(--label2)}
 .sp3{display:grid;grid-template-columns:48px 1fr 70px 74px;gap:8px;align-items:center;padding:10px 16px}
 .err{margin:12px 16px 0;padding:12px 14px;background:rgba(255,59,48,.12);color:var(--red);border-radius:12px;font-size:14px}
 
@@ -225,11 +230,15 @@ svg{stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-lin
     </div>
     <div class="gt">แผนการแบ่งแรง</div>
     <div class="group"><div class="row col">
-      <div style="display:flex;justify-content:space-between"><span id="st-label">Even (สม่ำเสมอ)</span><b class="num" id="st-val">0%</b></div>
-      <input type="range" id="st-sl" min="-30" max="30" step="2" value="0" />
-      <div class="sl"><span>Positive (เปิดเร็ว)</span><span>Negative (เร่งท้าย)</span></div>
+      <div class="seg in" id="st-shape"><button data-m="curve" class="on">เส้นโค้ง U</button><button data-m="line">เส้นตรง (Split)</button></div>
+      <div style="display:flex;justify-content:space-between"><span id="st-label"></span><b class="num" id="st-val"></b></div>
+      <input type="range" id="st-sl" aria-label="ปรับแผนการแบ่งแรง" min="0" max="100" step="5" value="100" />
+      <div class="sl"><span id="st-lo"></span><span id="st-hi"></span></div>
     </div></div>
     <div class="gf" id="st-tip"></div>
+    <div class="gt">เนิน</div>
+    <div class="group"><div id="st-hills"></div><div class="row"><button class="linkbtn" id="st-hadd" style="padding:8px 0">+ เพิ่มเนิน</button></div></div>
+    <div class="gf">ไต่ขึ้น 100 ม. = ทางเรียบ 1 กม. (ชันทุก 1% ช้าลง 10%) เวลารวมยังตรงเป้าหมาย ทางลงไม่คิดเวลาคืน</div>
   </div>
 
   <!-- gpx mode -->
@@ -252,7 +261,8 @@ svg{stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-lin
           <div class="fld"><input class="f num" id="gm" inputmode="numeric" value="30" /><i>นาที</i></div>
           <div class="fld"><input class="f num" id="gs" inputmode="numeric" value="00" /><i>วิ</i></div></div></div>
         <div class="row"><span class="l">แบ่งช่วงทุก</span><select class="pick" id="g-int"><option value="1" selected>1 กม.</option><option value="5">5 กม.</option><option value="10">10 กม.</option></select></div>
-        <div class="row"><span class="l">เพซช่วงแรก (นาที:วิ/กม.)</span><input class="inline-in num" id="gp" value="07:00" /></div>
+        <div class="row"><span class="l">รูปแบบเพซ</span><select class="pick" id="g-shape"><option value="100" selected>เส้นโค้ง U 100%</option><option value="50">เส้นโค้ง U 50%</option><option value="0">เพซสม่ำเสมอ</option><option value="first">กำหนดเพซช่วงแรก</option></select></div>
+        <div class="row hide" id="gp-row"><span class="l">เพซช่วงแรก (นาที:วิ/กม.)</span><input class="inline-in num" id="gp" value="07:00" /></div>
       </div>
     </div>
   </div>
@@ -384,26 +394,39 @@ $$("#pg-dist .chip").forEach(c=>c.addEventListener("click",()=>{$("#pd").value=c
 on("#pace-reset","click",()=>{$("#pd").value="10.00";$("#ph").value="0";$("#pm").value="50";$("#ps").value="00";$("#ppm").value="5";$("#pps").value="00";calcPace()});
 
 /* ================= STRATEGY ================= */
-const S={mode:"slider",dist:"half",U:0,segs:[],err:null,
+const S={mode:"slider",dist:"half",shape:"curve",U:0,C:100,hills:[],segs:[],err:null,
   g:{name:"",pts:[],total:0,gain:0,segs:[],err:null,loaded:false}};
 const stKm=()=>S.dist==="10k"?10:S.dist==="half"?21.0975:S.dist==="full"?42.195:(()=>{const g=parseFloat($("#st-cust").value);return isNaN(g)||g<=0?10:g})();
 const stTarget=()=>{const t=secs($("#sh").value,$("#sm").value,$("#ss").value);return t<=0?7200:t};
 const stInt=()=>parseFloat($("#st-int").value);
-function buildSegs(g,w,T,U){
+/* เส้นโค้งเพซ: ฟิตจากเพซจริงเซี่ยงไฮ้มาราธอน 2026, P(x)=0.052(x-19.7)^2+268.2 (วิ/กม.)
+   ปรับเป็นสัดส่วนของเพซเฉลี่ย โดย u = ระยะที่วิ่งแล้ว/ระยะทั้งหมด (0-1), c = ความโค้ง (0-1) */
+const CV={a:.3484,u0:.4578};CV.m=CV.a*((1-CV.u0)**3+CV.u0**3)/3;
+const curveAt=(u,c)=>1+c*(CV.a*(u-CV.u0)**2-CV.m);
+const curveAvg=(u1,u2,c)=>u2-u1<1e-9?curveAt(u1,c):1+c*(CV.a*((u2-CV.u0)**3-(u1-CV.u0)**3)/3/(u2-u1)-CV.m);
+const CLIMB=.01; /* ไต่ขึ้น 1 ม. = ทางเรียบ 0.01 กม. (100 ม. = 1 กม.) */
+const hillOk=h=>h.a>=0&&h.b>h.a&&h.b<=stKm()+.005&&h.c>0;
+const lineAt=(i,n)=>Math.max(.1,1-S.U/100*(n>1?-1+2*i/(n-1):0));
+/* น้ำหนักเพซของช่วง: รูปแบบเพซทางเรียบ + ระยะเทียบเท่าจากเนิน */
+function segWeight(s,i,n){
+  const D=stKm(),b=s.splitKm,a=b-s.distance,c=S.C/100,cv=S.shape==="curve";
+  const avg=(x,y)=>cv?curveAvg(x/D,y/D,c):lineAt(i,n);let w=avg(a,b);s.elevationGain=0;
+  S.hills.filter(hillOk).forEach(h=>{const x=Math.max(a,h.a),y=Math.min(b,h.b);if(y<=x)return;
+    const up=h.c*(y-x)/(h.b-h.a);s.elevationGain+=up;w+=up*CLIMB/s.distance*avg(x,y)});
+  return w}
+function buildSegs(g,w,T){
   const n=Math.ceil(g/w);if(n<=0)return[];const a=[];let rem=g;
-  for(let i=1;i<=n;i++){const d=rem>=w?w:rem;rem-=d;a.push({id:i,splitKm:i*w>g?g:i*w,distance:d,paceSeconds:0,locked:false})}
-  let tot=0;const wt=[];
-  for(let i=0;i<n;i++){const F=n>1?-1+2*i/(n-1):0;const v=1-U/100*F;wt.push(v);tot+=v*a[i].distance}
-  const k=T/(tot||1);for(let i=0;i<n;i++)a[i].paceSeconds=Math.round(wt[i]*k);return a}
-function stRebuild(){S.segs=buildSegs(stKm(),stInt(),stTarget(),S.U);S.err=null;stRender()}
-function stSlider(U){
-  S.U=U;const segs=S.segs;
+  for(let i=1;i<=n;i++){const d=rem>=w?w:rem;rem-=d;a.push({id:i,splitKm:i*w>g?g:i*w,distance:d,elevationGain:0,paceSeconds:0,locked:false})}
+  const wt=a.map((s,i)=>segWeight(s,i,n)),k=T/(wt.reduce((t,v,i)=>t+v*a[i].distance,0)||1);
+  a.forEach((s,i)=>s.paceSeconds=wt[i]*k);return a}
+function stRebuild(){S.segs=buildSegs(stKm(),stInt(),stTarget());S.err=null;stRender()}
+function stReweight(){
+  const segs=S.segs,n=segs.length,wt={};let Z=0;
+  segs.forEach((s,i)=>{const v=segWeight(s,i,n);if(!s.locked){wt[s.id]=v;Z+=v*s.distance}});
   const lockedT=segs.filter(s=>s.locked).reduce((a,s)=>a+s.paceSeconds*s.distance,0),rest=stTarget()-lockedT;
   if(rest<=0){S.err="เวลาที่ล็อคไว้เกินหรือเท่ากับเวลาเป้าหมายรวมแล้ว!";stRender();return}
-  if(!segs.some(s=>!s.locked))return;
-  const n=segs.length;let Z=0;const wt={};
-  segs.forEach((s,i)=>{if(!s.locked){const K=n>1?-1+2*i/(n-1):0;const v=Math.max(.1,1-U/100*K);wt[s.id]=v;Z+=v*s.distance}});
-  const j=rest/(Z||1);S.segs=segs.map(s=>s.locked?s:{...s,paceSeconds:Math.round(wt[s.id]*j)});
+  if(!segs.some(s=>!s.locked)){stRender();return}
+  const j=rest/(Z||1);S.segs=segs.map(s=>s.locked?s:{...s,paceSeconds:wt[s.id]*j});
   S.err=S.segs.some(s=>s.paceSeconds<60)?"บางช่วงเร็วเกินไป (น้อยกว่า 1:00/กม.) โปรดปรับแผนใหม่":null;stRender()}
 function stTimeEdit(){
   const T=secs($("#sh").value,$("#sm").value,$("#ss").value);if(T<=0||!S.segs.length)return;
@@ -433,31 +456,50 @@ function stRender(){
     segs.forEach(s=>{cum+=s.paceSeconds*s.distance;html+=`<div class="sp3 row" style="padding:10px 16px"><b class="num">${+s.splitKm.toFixed(1)}</b><span class="num" style="color:var(--label2)">▲ ${Math.round(s.elevationGain)} ม.</span><b class="num" style="color:var(--tint)">${fmtPace(s.paceSeconds)}</b><span class="num" style="text-align:right;color:var(--label2)">${fmtTime(cum)}</span></div>`})
   }else{
     html+=`<div class="sp head"><span>KM</span><span>เพซ /กม.</span><span></span><span style="text-align:right">เวลารวม</span></div>`;
-    segs.forEach(s=>{cum+=s.paceSeconds*s.distance;html+=`<div class="sp row"><span class="km num">${+s.splitKm.toFixed(1)}</span><input class="num ${s.locked?"lk":""}" data-id="${s.id}" value="${fmtPace(s.paceSeconds)}" inputmode="numeric" /><button class="lock ${s.locked?"on":""}" data-lock="${s.id}" aria-label="ล็อค">${lockSvg(s.locked)}</button><span class="cum num">${fmtTime(cum)}</span></div>`})
+    segs.forEach(s=>{cum+=s.paceSeconds*s.distance;html+=`<div class="sp row"><span class="km num">${+s.splitKm.toFixed(1)}${s.elevationGain?`<small>▲${Math.round(s.elevationGain)} ม.</small>`:""}</span><input class="num ${s.locked?"lk":""}" data-id="${s.id}" value="${fmtPace(s.paceSeconds)}" inputmode="numeric" /><button class="lock ${s.locked?"on":""}" data-lock="${s.id}" aria-label="ล็อค">${lockSvg(s.locked)}</button><span class="cum num">${fmtTime(cum)}</span></div>`})
   }
-  $("#st-list").innerHTML=html;
+  $("#st-list").innerHTML=html;if(!gp)hillNotes();
   const tot=segs.reduce((a,s)=>a+s.paceSeconds*s.distance,0),dist=gp?(numVal($("#gk").value)||0):stKm();
   $("#ss-t").textContent=fmtTime(tot);$("#ss-d").innerHTML=`${dist.toFixed(2)}<small style="font-size:13px"> กม.</small>`;$("#ss-p").innerHTML=`${fmtPace(tot/(dist||1))}<small style="font-size:13px"> /กม.</small>`;
 }
+function hillRows(){
+  $("#st-hills").innerHTML=S.hills.map((h,i)=>`<div class="row col"><div class="hl">${[["a","เริ่ม กม."],["b","จบ กม."],["c","ไต่ขึ้น (ม.)"]].map(([k,t])=>`<label>${t}<input class="f num" id="hl-${k}${i}" data-h="${i}" data-k="${k}" inputmode="decimal" value="${h[k]}" /></label>`).join("")}<button class="linkbtn" data-hdel="${i}" aria-label="ลบเนินที่ ${i+1}">ลบ</button></div><div class="hn num" id="hn-${i}"></div></div>`).join("")}
+function hillNotes(){
+  const n=S.segs.length,D=stKm();
+  S.hills.forEach((h,i)=>{const e=$("#hn-"+i);if(!e)return;
+    if(!hillOk(h)){e.textContent=`ยังไม่คิดเนินนี้: กม. จบต้องมากกว่าเริ่ม ไม่เกิน ${+D.toFixed(2)} กม. และไต่ขึ้นมากกว่า 0`;return}
+    const mid=(h.a+h.b)/2,j=Math.max(0,S.segs.findIndex(s=>mid<=s.splitKm+1e-9)),s=S.segs[j];if(!s)return;
+    const g=h.c/(h.b-h.a)/10,flat=s.paceSeconds/segWeight({...s},j,n)*(S.shape==="curve"?curveAt(mid/D,S.C/100):lineAt(j,n));
+    e.textContent=`ชัน ${g.toFixed(1)}% · ทางเรียบแถวนี้ ${fmtPace(flat)} → บนเนิน ${fmtPace(flat*(1+g/10))}`})}
+function shapeUI(){
+  const cv=S.shape==="curve",r=$("#st-sl");r.min=cv?0:-30;r.max=cv?100:30;r.step=cv?5:2;r.value=cv?S.C:S.U;
+  $("#st-lo").textContent=cv?"เพซเท่ากันตลอด":"Positive (เปิดเร็ว)";$("#st-hi").textContent=cv?"โค้งเต็ม":"Negative (เร่งท้าย)";
+  $$("#st-shape button").forEach(b=>b.classList.toggle("on",b.dataset.m===S.shape));stTip()}
 function stTip(){
+  if(S.shape==="curve"){$("#st-val").textContent=S.C+"%";$("#st-label").textContent=S.C?"ความโค้งของเพซ":"Even (สม่ำเสมอ)";
+    $("#st-tip").textContent="เส้นโค้ง U: ออกตัวสบาย เร็วสุดราว 46% ของระยะทาง แล้วเผื่อช้าลงช่วงท้าย อ้างอิงเพซจริงเซี่ยงไฮ้มาราธอน 2026";return}
   const U=S.U;$("#st-val").textContent=(U>0?"+":"")+U+"%";
   $("#st-label").textContent=U===0?"Even (สม่ำเสมอ)":U>0?"Negative Split (เร่งท้าย)":"Positive Split (เปิดเร็ว)";
   $("#st-tip").textContent=U===0?"Even Split: วิ่งเพซสม่ำเสมอตลอดทาง ประหยัดแรง เหมาะกับสนามเรียบและการทำสถิติ"
     :U>0?"Negative Split: ครึ่งหลังเร็วกว่าครึ่งแรก ประหยัดพลังงานช่วงต้น เหมาะกับมาราธอนสมัยใหม่"
     :"Positive Split: เปิดตัวเร็วแล้วค่อยช้าลง ได้เวลาต้นทางดี แต่ต้องระวังอาการหมดแรงช่วงท้าย"}
 seg("#st-mode",m=>{S.mode=m;$("#st-slider").classList.toggle("hide",m!=="slider");$("#st-gpx").classList.toggle("hide",m!=="gpx");stRender()});
-$$("#st-dist .chip").forEach(c=>c.addEventListener("click",()=>{S.dist=c.dataset.v;S.U=0;$("#st-sl").value=0;stTip();syncDist();stRebuild()}));
+$$("#st-dist .chip").forEach(c=>c.addEventListener("click",()=>{S.dist=c.dataset.v;S.U=0;shapeUI();syncDist();stRebuild()}));
 function syncDist(){$$("#st-dist .chip").forEach(c=>{const a=c.dataset.v===S.dist;c.style.background=a?"var(--tint)":"";c.style.color=a?"#fff":""});$("#st-cust-row").classList.toggle("hide",S.dist!=="custom")}
 on("#st-cust","input",()=>stRebuild());
 on("#st-int","change",()=>{if(S.mode==="slider")stRebuild()});
 ["#sh","#sm","#ss"].forEach(s=>on(s,"input",stTimeEdit));
-on("#st-sl","input",e=>{stTip();stSlider(parseInt(e.target.value,10))});
+on("#st-sl","input",e=>{S[S.shape==="curve"?"C":"U"]=parseInt(e.target.value,10);stTip();stReweight()});
+seg("#st-shape",m=>{S.shape=m;shapeUI();stReweight()});
+on("#st-hadd","click",()=>{const D=stKm(),a=+(Math.floor(D/2)).toFixed(1);S.hills.push({a,b:+Math.min(a+1,D).toFixed(1),c:20});hillRows();stReweight()});
+on("#st-hills","input",e=>{const d=e.target.dataset;if(d.h){S.hills[+d.h][d.k]=numVal(e.target.value);stReweight()}});
+on("#st-hills","click",e=>{const b=e.target.closest("[data-hdel]");if(b){S.hills.splice(+b.dataset.hdel,1);hillRows();stReweight()}});
 on("#st-list","change",e=>{if(e.target.dataset.id){if(S.mode==="slider")stPaceEdit(+e.target.dataset.id,e.target.value)}});
 on("#st-list","keydown",e=>{if(e.key==="Enter"&&e.target.dataset.id)e.target.blur()});
 on("#st-list","click",e=>{const b=e.target.closest("[data-lock]");if(!b)return;const id=+b.dataset.lock;S.segs=S.segs.map(s=>s.id===id?{...s,locked:!s.locked}:s);stRender()});
 on("#st-reset","click",()=>{
   if(S.mode==="gpx"){gpxClear();return}
-  S.dist="half";S.U=0;$("#st-sl").value=0;$("#sh").value="2";$("#sm").value="00";$("#ss").value="00";$("#st-int").value="5";$("#st-cust").value="21.1";stTip();syncDist();stRebuild()});
+  S.dist="half";S.shape="curve";S.U=0;S.C=100;S.hills=[];hillRows();$("#sh").value="2";$("#sm").value="00";$("#ss").value="00";$("#st-int").value="5";$("#st-cust").value="21.1";shapeUI();syncDist();stRebuild()});
 
 /* --- GPX --- */
 function haversine(a,b){const R=6371e3,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r;
@@ -490,14 +532,19 @@ function gpxSample(){
   $("#gk").value="10.00";$("#gh").value="1";$("#gm").value="30";$("#gs").value="00";$("#gp").value="07:00";$("#g-int").value="1";
   gpxLoaded("ดอยสุเทพ เทรลเซกเมนต์ (ตัวอย่าง)","ดอยสุเทพ เทรลเซกเมนต์ (ตัวอย่าง)",pts,1e4)}
 function gpxCalc(){
-  const g=S.g,km=parseFloat($("#gk").value);g.err=null;
+  const g=S.g,km=parseFloat($("#gk").value),shape=$("#g-shape").value;g.err=null;$("#gp-row").classList.toggle("hide",shape!=="first");
   if(!g.pts.length||isNaN(km)||km<=0){g.segs=[];stRender();return}
   const w=parseFloat($("#g-int").value),T=secs($("#gh").value,$("#gm").value,$("#gs").value),n=Math.ceil(km/w),Z=[];
   for(let v=1;v<=n;v++){const a=(v-1)*w*1e3,b=Math.min(v*w,km)*1e3;Z.push({id:v,splitKm:b/1e3,distance:(b-a)/1e3,elevationGain:0,effortDistance:0,paceSeconds:0})}
   const tot=g.total||1;
   g.pts.forEach((v,i)=>{if(!i)return;const d=v.ele-g.pts[i-1].ele;if(d>0){const q=v.dist*(km*1e3/tot),idx=Math.min(n-1,Math.floor(q/(w*1e3)));if(idx>=0&&idx<n)Z[idx].elevationGain+=d}});
+  if(shape!=="first"){ /* เพซทางเรียบตามเส้นโค้ง x (1 + ระยะเทียบเท่าจากเนิน) ให้เวลารวมตรงเป้าหมาย */
+    Z.forEach(v=>{v.effortDistance=(v.distance+v.elevationGain*CLIMB)*curveAvg((v.splitKm-v.distance)/km,v.splitKm/km,shape/100)});
+    const k=T/Z.reduce((a,v)=>a+v.effortDistance,0);Z.forEach(v=>v.paceSeconds=k*v.effortDistance/v.distance);
+    if(T<=0)g.err="ใส่เวลาเป้าหมายก่อน";else if(Z.some(v=>v.paceSeconds<60))g.err="บางช่วงเร็วเกินไป (น้อยกว่า 1:00/กม.) โปรดปรับเวลาเป้าหมาย";
+    g.segs=Z;stRender();return}
   const first=parsePace($("#gp").value)||300;Z[0].paceSeconds=first;const t0=Z[0].distance*first;
-  Z.forEach(v=>v.effortDistance=v.distance+v.elevationGain*.01);
+  Z.forEach(v=>v.effortDistance=v.distance+v.elevationGain*CLIMB);
   const rest=T-t0,eff=Z.slice(1).reduce((a,v)=>a+v.effortDistance,0);
   if(rest<=0||eff<=0){const v=T/km;for(let i=1;i<n;i++)Z[i].paceSeconds=Math.max(60,Math.round(v))}
   else{const k=rest/eff;for(let i=1;i<n;i++)Z[i].paceSeconds=Math.max(60,Math.min(1200,Math.round(k*(Z[i].effortDistance/Z[i].distance))))}
@@ -508,12 +555,12 @@ function gpxClear(){const g=S.g;g.loaded=false;g.pts=[];g.segs=[];g.err=null;$("
 on("#gpx-drop","click",()=>$("#gpx-file").click());
 on("#gpx-file","change",e=>{if(e.target.files[0])gpxRead(e.target.files[0])});
 on("#gpx-sample","click",gpxSample);on("#gpx-clear","click",gpxClear);
-["#gk","#gh","#gm","#gs","#gp"].forEach(s=>on(s,"input",gpxCalc));on("#g-int","change",gpxCalc);
+["#gk","#gh","#gm","#gs","#gp"].forEach(s=>on(s,"input",gpxCalc));on("#g-int","change",gpxCalc);on("#g-shape","change",gpxCalc);
 
 /* --- PNG export --- */
 on("#st-png","click",()=>{
   const gp=S.mode==="gpx",segs=gp?S.g.segs:S.segs;if(!segs.length)return;
-  const rows=[];let cum=0;segs.forEach(s=>{cum+=s.paceSeconds*s.distance;rows.push([`KM ${+s.splitKm.toFixed(1)}`,fmtPace(s.paceSeconds)+" /กม.",fmtTime(cum),gp?`▲ ${Math.round(s.elevationGain)} ม.`:""])});
+  const rows=[];let cum=0;segs.forEach(s=>{cum+=s.paceSeconds*s.distance;rows.push([`KM ${+s.splitKm.toFixed(1)}`,fmtPace(s.paceSeconds)+" /กม.",fmtTime(cum),gp||s.elevationGain?`▲ ${Math.round(s.elevationGain)} ม.`:""])});
   const dist=gp?numVal($("#gk").value):stKm(),title=gp?(S.g.name||"GPX Route"):"Pace Plan";
   const W=750,rh=64,H=300+rows.length*rh+90,c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
   x.fillStyle="#f2f2f7";x.fillRect(0,0,W,H);
@@ -581,7 +628,7 @@ on("#v-dsl","input",e=>{$("#v-dnum").value=e.target.value;vdotRender()});
 on("#v-dnum","input",e=>{const n=parseFloat(e.target.value);if(!isNaN(n))$("#v-dsl").value=Math.min(85,Math.max(20,n));vdotRender()});
 
 /* ---------- init ---------- */
-calcPace();stTip();syncDist();stRebuild();heartRender();vdotRender();
+calcPace();shapeUI();syncDist();stRebuild();heartRender();vdotRender();
 try{const t=localStorage.getItem("rl-tab");if(t&&titles[t])showTab(t)}catch(_){}
 </script>
 </body>
